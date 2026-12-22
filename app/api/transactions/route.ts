@@ -48,18 +48,27 @@ export async function GET(request: NextRequest) {
     try {
         const data = await fetchCSV(sheetId, year);
 
-        // Parse rows 4-500 (index 3-499), filter based on type
+        const exporting = type === 'all' && searchParams.get('format') === 'xlsx';
+        // Google Visualization omits blank rows, so locate the carry-forward by date.
+        const previous = Number(year) - 1;
+        const closingDate = new RegExp(`^(?:31[- /](?:dec|des|12)[- /]${previous}|12/31/${previous}|${previous}-12-31)$`, 'i');
+        const carryIndex = data.findIndex(row =>
+            closingDate.test(row[0]?.trim()) || /^saldo awal$/i.test(row[4]?.trim() ?? '')
+        );
+        const carriesBalance = carryIndex >= 0;
+        const opening = carriesBalance ? parseCurrency(data[carryIndex][2]) : 0;
         const transactions: Transaction[] = [];
 
         // Determine which column to filter by
         const filterColumnIndex = type === 'unpaid' ? 1 : type === 'income' ? 2 : 3;
 
-        for (let i = 4; i < data.length; i++) {
+        for (let i = carriesBalance ? carryIndex : 3; i < data.length; i++) {
             const row = data[i];
             if (!row) continue;
+            if (exporting && i === carryIndex) row[2] = '';
 
             const filterValue = type === 'all'
-                ? [row[1], row[2], row[3]].some((value) => parseCurrency(value) > 0)
+                ? [row[1], row[2], row[3]].some((value) => parseCurrency(value) !== 0)
                 : parseCurrency(row[filterColumnIndex]) > 0;
 
             // Filter: only include rows where the target column has content (amount > 0)
@@ -75,6 +84,17 @@ export async function GET(request: NextRequest) {
             }
         }
 
+        if (exporting) {
+            if (!transactions.length && !carriesBalance) return new Response(null, { status: 204 });
+            const { annualWorkbook } = await import('@/lib/annualWorkbook');
+            return new Response(new Uint8Array(await annualWorkbook(year, transactions, opening)), {
+                headers: {
+                    'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    'Content-Disposition': `attachment; filename="transaksi-tahunan-${year}.xlsx"`,
+                    'Cache-Control': 'private, no-store',
+                },
+            });
+        }
         return NextResponse.json({ transactions, count: transactions.length, type });
     } catch (error) {
         console.error('Error fetching transactions:', error);

@@ -32,30 +32,29 @@ export function DashboardClient({ data }: DashboardClientProps) {
     const [loadingTransactions, setLoadingTransactions] = useState(false);
     const [transactionType, setTransactionType] = useState<'expense' | 'income' | 'unpaid'>('expense');
 
+    const [exporting, setExporting] = useState(false);
+    const [exportError, setExportError] = useState('');
     const exportAnnualTransactions = async () => {
-        const response = await fetch(`/api/transactions?year=${selectedYear}&type=all`);
-        if (!response.ok) return;
-        const result = await response.json() as { transactions?: Transaction[] };
-        const annualTransactions = result.transactions || [];
-        if (!annualTransactions.length) return;
-
-        const escapeHtml = (value: string | number) => String(value)
-            .replace(/&/g, '&amp;').replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-        const rows = annualTransactions.map((tx) => `<tr>
-            <td>${escapeHtml(tx.tanggal)}</td><td>${tx.belumDisetor}</td>
-            <td>${tx.uangMasuk}</td><td>${tx.uangKeluar}</td>
-            <td>${escapeHtml(tx.keterangan)}</td><td>${escapeHtml(tx.info)}</td>
-        </tr>`).join('');
-        const workbook = `<html><head><meta charset="UTF-8"></head><body><table border="1">
-            <thead><tr><th>Tanggal</th><th>Belum Disetor</th><th>Uang Masuk</th><th>Uang Keluar</th><th>Keterangan</th><th>Info Tambahan</th></tr></thead>
-            <tbody>${rows}</tbody></table></body></html>`;
-        const url = URL.createObjectURL(new Blob([workbook], { type: 'application/vnd.ms-excel;charset=utf-8' }));
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = `transaksi-tahunan-${selectedYear}.xls`;
-        link.click();
-        URL.revokeObjectURL(url);
+        setExporting(true);
+        setExportError('');
+        try {
+            const response = await fetch(`/api/transactions?year=${selectedYear}&type=all&format=xlsx`);
+            if (response.status === 204) {
+                setExportError(`Belum ada transaksi untuk ${selectedYear}.`);
+                return;
+            }
+            if (!response.ok) throw new Error();
+            const url = URL.createObjectURL(await response.blob());
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = `transaksi-tahunan-${selectedYear}.xlsx`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(url), 30000);
+        } catch {
+            setExportError(`Gagal mengunduh transaksi ${selectedYear}. Coba lagi.`);
+        } finally {
+            setExporting(false);
+        }
     };
 
     // Generic handler for fetching transactions
@@ -128,10 +127,11 @@ export function DashboardClient({ data }: DashboardClientProps) {
                 <div className="flex items-center gap-2 sm:gap-3">
                     <button
                         onClick={exportAnnualTransactions}
+                        disabled={exporting}
                         className="inline-flex items-center gap-2 min-h-10 px-3 rounded-[var(--border-radius-md)] border border-accent/30 text-accent text-xs font-semibold hover:bg-accent/10 transition-colors"
                     >
                         <Download className="w-4 h-4" />
-                        Export tahunan
+                        {exporting ? 'Menyiapkan…' : 'Export tahunan'}
                     </button>
                     <ThemeToggle />
                     
@@ -151,6 +151,7 @@ export function DashboardClient({ data }: DashboardClientProps) {
                         <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-text-secondary pointer-events-none" />
                     </div>
                 </div>
+                {exportError && <p className="w-full text-text-danger" role="alert">{exportError}</p>}
             </header>
 
             <div className="space-y-12">
